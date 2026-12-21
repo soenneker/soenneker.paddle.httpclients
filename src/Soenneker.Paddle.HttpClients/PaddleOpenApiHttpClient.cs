@@ -16,9 +16,9 @@ public sealed class PaddleOpenApiHttpClient : IPaddleOpenApiHttpClient
 {
     private readonly IHttpClientCache _httpClientCache;
     private readonly IConfiguration _config;
-    private readonly string _clientId = $"{nameof(PaddleOpenApiHttpClient)}:{Guid.NewGuid():N}";
+    private readonly string _clientId = CreateCacheKey();
 
-    private const string _prodBaseUrl = "https://api.paddle.com";
+    private static readonly Uri _prodBaseAddress = new("https://api.paddle.com");
 
     public PaddleOpenApiHttpClient(IHttpClientCache httpClientCache, IConfiguration config)
     {
@@ -28,17 +28,18 @@ public sealed class PaddleOpenApiHttpClient : IPaddleOpenApiHttpClient
 
     public ValueTask<HttpClient> Get(CancellationToken cancellationToken = default)
     {
-        return _httpClientCache.Get(_clientId, (config: _config, baseUrl: _config["Paddle:ClientBaseUrl"] ?? _prodBaseUrl), static state =>
+        return _httpClientCache.Get(_clientId, _config, static config =>
         {
-            var apiKey = state.config.GetStringStrict("Paddle:ApiKey");
-            string authHeaderName = state.config["Paddle:AuthHeaderName"] ?? "Authorization";
-            string authHeaderValueTemplate = state.config["Paddle:AuthHeaderValueTemplate"] ?? "Bearer {token}";
-            string authHeaderValue = authHeaderValueTemplate.Replace("{token}", apiKey, StringComparison.Ordinal);
-            string apiVersion = state.config["Paddle:ApiVersion"] ?? "1";
+            string? baseUrl = config["Paddle:ClientBaseUrl"];
+            var apiKey = config.GetStringStrict("Paddle:ApiKey");
+            string authHeaderName = config["Paddle:AuthHeaderName"] ?? "Authorization";
+            string? template = config["Paddle:AuthHeaderValueTemplate"];
+            string authHeaderValue = template is null ? "Bearer " + apiKey : template.Replace("{token}", apiKey, StringComparison.Ordinal);
+            string apiVersion = config["Paddle:ApiVersion"] ?? "1";
 
             return new HttpClientOptions
             {
-                BaseAddress = new Uri(state.baseUrl),
+                BaseAddress = baseUrl is null ? _prodBaseAddress : new Uri(baseUrl),
                 DefaultRequestHeaders = new Dictionary<string, string>
                 {
                     {authHeaderName, authHeaderValue},
@@ -46,6 +47,13 @@ public sealed class PaddleOpenApiHttpClient : IPaddleOpenApiHttpClient
                 }
             };
         }, cancellationToken);
+    }
+
+    private static string CreateCacheKey()
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        Guid.NewGuid().TryWriteBytes(bytes);
+        return System.Buffers.Text.Base64Url.EncodeToString(bytes);
     }
 
     public void Dispose()
